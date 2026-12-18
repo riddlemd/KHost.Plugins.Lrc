@@ -35,7 +35,8 @@ internal sealed record LrcDocument(IReadOnlyList<LrcLine> Lines, double? LengthS
 /// <item>Walaoke singer marks (<c>M:</c>, <c>F:</c>, <c>D:</c>) at a line's start are dropped, not shown.</item>
 /// </list>
 /// A line timed only as a whole has its words spread across it by length, so the chase sweeps the
-/// line in the time it has instead of lighting it all at once.
+/// line in the time it has instead of lighting it all at once. A CJK line with no spaces is spread
+/// character by character, since its words are not spaced apart.
 /// </remarks>
 internal static partial class LrcParser
 {
@@ -60,6 +61,11 @@ internal static partial class LrcParser
 
     [GeneratedRegex(@"^\s*[MFD]:\s*")]
     private static partial Regex SingerMark();
+
+    // The scripts written without spaces between words (Chinese, Japanese) and Korean's, which
+    // sometimes is.
+    [GeneratedRegex(@"[\p{IsCJKUnifiedIdeographs}\p{IsCJKUnifiedIdeographsExtensionA}\p{IsCJKCompatibilityIdeographs}\p{IsHiragana}\p{IsKatakana}\p{IsKatakanaPhoneticExtensions}\p{IsHangulSyllables}\p{IsHangulJamo}\p{IsHangulCompatibilityJamo}]")]
+    private static partial Regex CjkLetter();
 
     public static LrcDocument Parse(string text)
     {
@@ -184,8 +190,76 @@ internal static partial class LrcParser
         end = Math.Min(end, start + LongestLineSeconds);
         if (end <= start) end = start + 0.5;
 
+        var line = text.Trim();
+        if (!line.Contains(' ') && CjkLetter().IsMatch(line)) return SpreadCharacters(start, end, line);
+
         return [.. LyricSyllables.SpreadByLength(start, end, text).Select(s => new LrcWord(s.StartSeconds, s.EndSeconds, s.Text))];
     }
+
+    /// <summary>A plain CJK line with no spaces: one piece per character, so the chase moves across
+    /// the line instead of lighting it whole.</summary>
+    /// <remarks>A run of other letters (a Latin word inside the line) stays one piece, taking a
+    /// character's share per letter. Punctuation takes no time of its own: an opening mark goes with
+    /// the character after it, any other with the one before.</remarks>
+    private static List<LrcWord> SpreadCharacters(double start, double end, string line)
+    {
+        var pieces = new List<(string Text, int Weight)>();
+        var opening = "";
+        var inRun = false;
+
+        var elements = StringInfo.GetTextElementEnumerator(line);
+        while (elements.MoveNext())
+        {
+            var element = elements.GetTextElement();
+
+            if (IsMark(CharUnicodeInfo.GetUnicodeCategory(element, 0)) is { } opens)
+            {
+                if (opens || pieces.Count == 0) opening += element;
+                else pieces[^1] = (pieces[^1].Text + element, pieces[^1].Weight);
+                inRun = false;
+            }
+            else if (CjkLetter().IsMatch(element) || !inRun)
+            {
+                pieces.Add((opening + element, 1));
+                opening = "";
+                inRun = !CjkLetter().IsMatch(element);
+            }
+            else
+            {
+                pieces[^1] = (pieces[^1].Text + element, pieces[^1].Weight + 1);
+            }
+        }
+
+        if (opening.Length > 0)
+        {
+            if (pieces.Count == 0) pieces.Add((opening, 1));
+            else pieces[^1] = (pieces[^1].Text + opening, pieces[^1].Weight);
+        }
+
+        var total = (double)pieces.Sum(p => p.Weight);
+        var words = new List<LrcWord>(pieces.Count);
+        var at = start;
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            var until = i == pieces.Count - 1 ? end : at + (end - start) * pieces[i].Weight / total;
+            words.Add(new LrcWord(at, until, pieces[i].Text));
+            at = until;
+        }
+
+        return words;
+    }
+
+    /// <summary>True for an opening mark, false for any other punctuation or symbol, null for a
+    /// letter, digit or anything else that is sung.</summary>
+    private static bool? IsMark(UnicodeCategory category) => category switch
+    {
+        UnicodeCategory.OpenPunctuation or UnicodeCategory.InitialQuotePunctuation => true,
+        UnicodeCategory.ClosePunctuation or UnicodeCategory.FinalQuotePunctuation or UnicodeCategory.OtherPunctuation
+            or UnicodeCategory.DashPunctuation or UnicodeCategory.ConnectorPunctuation
+            or UnicodeCategory.MathSymbol or UnicodeCategory.CurrencySymbol or UnicodeCategory.ModifierSymbol
+            or UnicodeCategory.OtherSymbol => false,
+        _ => null,
+    };
 
     /// <summary>The words as shown: runs of space kept to one, and singer marks off the line's front.</summary>
     private static string Clean(string text, bool first)

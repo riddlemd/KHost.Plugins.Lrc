@@ -164,6 +164,30 @@ public sealed class LrcLyricsProviderTests : IDisposable
         Assert.Equal([3.0, 3.5, 4.0], lines[1].Select(s => Math.Round(s.StartSeconds, 3)));
     }
 
+    // Chinese and Japanese leave no spaces between words, so a plain line split at spaces is one
+    // piece and lights all at once. Each character takes its share instead, so the chase moves.
+    [Fact]
+    public async Task APlainCjkLineWithNoSpaces_IsSweptCharacterByCharacter()
+    {
+        var song = Touch("Song.mp3");
+        Touch("Song.lrc", "[00:10.00]一二三四\n[00:14.00]いちにさん\n[00:19.00]하나둘셋\n[00:22.00]Hi there\n[00:25.00]「一二」、三\n[00:28.00]夜にrunする\n[00:31.00]");
+
+        var lyrics = await _provider.GetTimedLyricsAsync(song);
+
+        var lines = lyrics!.Pages.Select(p => p.Lines[0].Syllables).ToList();
+        Assert.Equal(["一", "二", "三", "四"], lines[0].Select(s => s.Text));
+        Assert.Equal([10.0, 11.0, 12.0, 13.0], lines[0].Select(s => Math.Round(s.StartSeconds, 3)));
+        Assert.Equal(14.0, lines[0][^1].EndSeconds, 3);
+        Assert.Equal(["い", "ち", "に", "さ", "ん"], lines[1].Select(s => s.Text));
+        Assert.Equal(["하", "나", "둘", "셋"], lines[2].Select(s => s.Text));
+        // A line with spaces is still split at them.
+        Assert.Equal(["Hi", " there"], lines[3].Select(s => s.Text));
+        // Punctuation rides with the character it belongs to rather than taking time of its own.
+        Assert.Equal(["「一", "二」、", "三"], lines[4].Select(s => s.Text));
+        // A Latin word inside a CJK line stays whole.
+        Assert.Equal(["夜", "に", "run", "す", "る"], lines[5].Select(s => s.Text));
+    }
+
     /// <summary>The named fixture beside a song of the same name, as a user would have it.</summary>
     private string Fixture(string name)
     {

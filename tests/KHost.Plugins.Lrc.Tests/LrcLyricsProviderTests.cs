@@ -145,4 +145,29 @@ public sealed class LrcLyricsProviderTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => _provider.GetTimedLyricsAsync(song, new CancellationToken(canceled: true)));
     }
+
+    // ESLyric writes a word's stamp in square brackets between the words. They are word stamps,
+    // as in Enhanced LRC, not text: drawn, they would read "一[00:01.400]二".
+    [Fact]
+    public async Task EsLyricStampsInsideALine_TimeTheWords_AndAreNotShown()
+    {
+        var song = Fixture("eslyric-inline-stamps.lrc");
+
+        var lyrics = await _provider.GetTimedLyricsAsync(song);
+
+        var lines = lyrics!.Pages.Select(p => p.Lines[0].Syllables).ToList();
+        Assert.Equal(["一二三四", "One two three", "五六"], lines.Select(l => string.Concat(l.Select(s => s.Text))));
+        Assert.Equal(["一", "二", "三", "四"], lines[0].Select(s => s.Text));
+        Assert.Equal([1.0, 1.4, 1.8, 2.2], lines[0].Select(s => Math.Round(s.StartSeconds, 3)));
+        Assert.Equal(2.6, lines[0][^1].EndSeconds, 3);
+        Assert.Equal(["One ", "two ", "three"], lines[1].Select(s => s.Text));
+        Assert.Equal([3.0, 3.5, 4.0], lines[1].Select(s => Math.Round(s.StartSeconds, 3)));
+    }
+
+    /// <summary>The named fixture beside a song of the same name, as a user would have it.</summary>
+    private string Fixture(string name)
+    {
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", name), Path.Combine(_dir, "Song.lrc"));
+        return Touch("Song.mp3");
+    }
 }

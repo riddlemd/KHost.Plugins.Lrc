@@ -38,6 +38,17 @@ public class LrcParserTests
     }
 
     [Fact]
+    public void SquareStampsInsideALine_AreWordStamps_WhileLeadingOnesStillStartLines()
+    {
+        var doc = LrcParser.Parse("[00:10.00]A[00:10.50]B[00:11.00]\n[00:20.00][00:30.00]Chorus");
+
+        Assert.Equal([10.0, 20.0, 30.0], doc.Lines.Select(l => l.StartSeconds));
+        Assert.Equal([("A", 10.0, 10.5), ("B", 10.5, 11.0)], doc.Lines[0].Words.Select(w => (w.Text, w.StartSeconds, w.EndSeconds)));
+        Assert.Equal(["Chorus", "Chorus"], doc.Lines.Skip(1).Select(l => l.Words.Single().Text));
+        Assert.True(doc.HasWordTiming);
+    }
+
+    [Fact]
     public void RepeatedStamps_SingTheLineAtEachTime_InTimeOrder()
     {
         var doc = LrcParser.Parse("[00:20.00][00:05.00]Chorus\n[00:10.00]Verse");

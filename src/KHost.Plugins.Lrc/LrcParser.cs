@@ -21,11 +21,14 @@ internal sealed record LrcLine(IReadOnlyList<LrcWord> Words)
 /// <summary>What an .lrc file says: its sung lines in time order, and the length it states.</summary>
 internal sealed record LrcDocument(IReadOnlyList<LrcLine> Lines, double? LengthSeconds, bool HasWordTiming);
 
-/// <summary>Reads plain LRC (a time per line) and Enhanced LRC (a time per word, <c>&lt;mm:ss.xx&gt;</c>).</summary>
+/// <summary>Reads plain LRC (a time per line) and Enhanced LRC (a time per word, <c>&lt;mm:ss.xx&gt;</c>,
+/// or <c>[mm:ss.xxx]</c> between the words as ESLyric writes it).</summary>
 /// <remarks>
 /// LRC has no formal spec; this follows what the common players accept:
 /// <list type="bullet">
 /// <item>A line may carry several stamps (<c>[00:12.00][01:30.00]chorus</c>): it is sung at each.</item>
+/// <item>A square-bracket stamp after the first word (<c>[00:12.00]A[00:12.40]B</c>) times the word
+/// after it, the same as <c>&lt;00:12.40&gt;</c>; only stamps leading the line start lines.</item>
 /// <item>A stamp with no words ends the line before it (an instrumental break).</item>
 /// <item><c>[offset:+500]</c> is milliseconds, positive bringing the words earlier.</item>
 /// <item><c>[length:3:45]</c> states the song's length.</item>
@@ -48,7 +51,8 @@ internal static partial class LrcParser
     [GeneratedRegex(@"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")]
     private static partial Regex LineStamp();
 
-    [GeneratedRegex(@"<(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)>")]
+    // Enhanced LRC's <mm:ss.xx>, or ESLyric's [mm:ss.xxx] once past the line's leading stamps.
+    [GeneratedRegex(@"<(?<m>\d{1,3}):(?<s>\d{1,2}(?:[.:]\d{1,3})?)>|\[(?<m>\d{1,3}):(?<s>\d{1,2}(?:[.:]\d{1,3})?)\]")]
     private static partial Regex WordStamp();
 
     [GeneratedRegex(@"^\[([a-zA-Z#]+):(.*)\]\s*$")]
@@ -133,6 +137,8 @@ internal static partial class LrcParser
     }
 
     /// <summary>Enhanced LRC: each word starts at its own stamp and runs to the next word's.</summary>
+    /// <remarks>The body has had its leading stamps taken off, so any square-bracket stamp left in
+    /// it sits between words (ESLyric).</remarks>
     private static List<LrcWord> TimedWords(double lineStart, string body, double? nextLine)
     {
         var parts = new List<(double Start, string Text)>();
@@ -146,7 +152,7 @@ internal static partial class LrcParser
         {
             var from = stamps[i].Index + stamps[i].Length;
             var to = i + 1 < stamps.Count ? stamps[i + 1].Index : body.Length;
-            if (!TrySeconds(stamps[i].Groups[1].Value, stamps[i].Groups[2].Value, out var s)) continue;
+            if (!TrySeconds(stamps[i].Groups["m"].Value, stamps[i].Groups["s"].Value, out var s)) continue;
 
             // A trailing stamp with no word after it marks the last word's end.
             parts.Add((s, body[from..to]));

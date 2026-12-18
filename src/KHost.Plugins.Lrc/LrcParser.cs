@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.Lrc;
 
@@ -177,20 +178,7 @@ internal static partial class LrcParser
         end = Math.Min(end, start + LongestLineSeconds);
         if (end <= start) end = start + 0.5;
 
-        var pieces = Regex.Split(text, @"(?<=\S)(?=\s)").Where(p => p.Length > 0).ToList();
-        var weights = pieces.Select(p => Math.Max(1, p.Trim().Length)).ToList();
-        var total = (double)weights.Sum();
-
-        var words = new List<LrcWord>();
-        var at = start;
-        for (var i = 0; i < pieces.Count; i++)
-        {
-            var span = (end - start) * weights[i] / total;
-            words.Add(new LrcWord(at, at + span, pieces[i]));
-            at += span;
-        }
-
-        return words;
+        return [.. LyricSyllables.SpreadByLength(start, end, text).Select(s => new LrcWord(s.StartSeconds, s.EndSeconds, s.Text))];
     }
 
     /// <summary>The words as shown: runs of space kept to one, and singer marks off the line's front.</summary>

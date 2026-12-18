@@ -1,4 +1,5 @@
 using System.Text;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.Lrc.Tests;
 
@@ -96,26 +97,24 @@ public sealed class LrcLyricsProviderTests : IDisposable
         Assert.Null(await _provider.GetTimedLyricsAsync(song));
     }
 
+    // Decoding itself is KHost.Common's; this holds that the provider hands it the file's bytes.
     [Fact]
-    public void Decode_ReadsUtf8_WithOrWithoutAMark()
+    public async Task AUtf16Lrc_IsRead()
     {
-        var text = "[00:01.00]Café";
-        Assert.Equal(text, LrcLyricsProvider.Decode(Encoding.UTF8.GetBytes(text)));
-        Assert.Equal(text, LrcLyricsProvider.Decode([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(text)]));
+        var song = Touch("Song.mp3");
+        File.WriteAllBytes(Path.Combine(_dir, "Song.lrc"), [0xFF, 0xFE, .. Encoding.Unicode.GetBytes("[00:01.00]Café")]);
+
+        var lyrics = await _provider.GetTimedLyricsAsync(song);
+
+        Assert.Equal("Café", lyrics!.Pages[0].Lines[0].Syllables[0].Text);
     }
 
     [Fact]
-    public void Decode_ReadsUtf16_WhenMarked()
+    public async Task AnLrcPastTheSizeLimit_GivesNull()
     {
-        var text = "[00:01.00]Café";
-        Assert.Equal(text, LrcLyricsProvider.Decode([0xFF, 0xFE, .. Encoding.Unicode.GetBytes(text)]));
-    }
+        var song = Touch("Song.mp3");
+        Touch("Song.lrc", "[00:01.00]Words\n" + new string('x', (int)LyricSidecar.DefaultLargestBytes));
 
-    [Fact]
-    public void Decode_FallsBackToLatin1_ForOlderFiles()
-    {
-        var latin1 = Encoding.Latin1.GetBytes("[00:01.00]Café");
-
-        Assert.Equal("[00:01.00]Café", LrcLyricsProvider.Decode(latin1));
+        Assert.Null(await _provider.GetTimedLyricsAsync(song));
     }
 }

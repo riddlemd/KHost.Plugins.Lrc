@@ -160,6 +160,10 @@ internal static partial class LrcParser
             var to = i + 1 < stamps.Count ? stamps[i + 1].Index : body.Length;
             if (!TrySeconds(stamps[i].Groups["m"].Value, stamps[i].Groups["s"].Value, out var s)) continue;
 
+            // A stamp earlier than the one before it says nothing: ESLyric writes [00:00.000] after a
+            // space it stamped on its own, and the word after starts where the space did.
+            if (parts.Count > 0) s = Math.Max(s, parts[^1].Start);
+
             // A trailing stamp with no word after it marks the last word's end.
             parts.Add((s, body[from..to]));
         }
@@ -168,7 +172,14 @@ internal static partial class LrcParser
         for (var i = 0; i < parts.Count; i++)
         {
             var textPart = Clean(parts[i].Text, first: words.Count == 0);
-            if (textPart.Length == 0 || string.IsNullOrWhiteSpace(textPart)) continue;
+            if (textPart.Length == 0) continue;
+
+            // A space stamped on its own (ESLyric) still parts the words either side of it.
+            if (string.IsNullOrWhiteSpace(textPart))
+            {
+                if (words.Count > 0 && !words[^1].Text.EndsWith(' ')) words[^1] = words[^1] with { Text = words[^1].Text + " " };
+                continue;
+            }
 
             var end = NextStart(parts, i) ?? Math.Min(parts[i].Start + LastWordSeconds, nextLine ?? double.MaxValue);
             words.Add(new LrcWord(parts[i].Start, Math.Max(end, parts[i].Start), textPart));

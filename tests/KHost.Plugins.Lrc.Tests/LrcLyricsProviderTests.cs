@@ -156,12 +156,25 @@ public sealed class LrcLyricsProviderTests : IDisposable
         var lyrics = await _provider.GetTimedLyricsAsync(song);
 
         var lines = lyrics!.Pages.Select(p => p.Lines[0].Syllables).ToList();
-        Assert.Equal(["一二三四", "One two three", "五六"], lines.Select(l => string.Concat(l.Select(s => s.Text))));
+        Assert.Equal(["一二三四", "One two three", "七 八", "五六"], lines.Select(l => string.Concat(l.Select(s => s.Text))));
         Assert.Equal(["一", "二", "三", "四"], lines[0].Select(s => s.Text));
         Assert.Equal([1.0, 1.4, 1.8, 2.2], lines[0].Select(s => Math.Round(s.StartSeconds, 3)));
         Assert.Equal(2.6, lines[0][^1].EndSeconds, 3);
         Assert.Equal(["One ", "two ", "three"], lines[1].Select(s => s.Text));
         Assert.Equal([3.0, 3.5, 4.0], lines[1].Select(s => Math.Round(s.StartSeconds, 3)));
+    }
+
+    // ESLyric stamps a space on its own and follows it with [00:00.000], which means "no time of
+    // its own", not the song's start: read literally, a word lights before the line appears.
+    [Fact]
+    public async Task EsLyricZeroStampAfterASpace_StartsTheWordWhereTheSpaceDid_AndKeepsTheSpace()
+    {
+        var song = Fixture("eslyric-inline-stamps.lrc");
+
+        var lyrics = await _provider.GetTimedLyricsAsync(song);
+
+        var line = lyrics!.Pages[2].Lines[0].Syllables;
+        Assert.Equal([("七 ", 5.0, 5.3), ("八", 5.3, 5.6)], line.Select(s => (s.Text, Math.Round(s.StartSeconds, 3), Math.Round(s.EndSeconds, 3))));
     }
 
     // Chinese and Japanese leave no spaces between words, so a plain line split at spaces is one

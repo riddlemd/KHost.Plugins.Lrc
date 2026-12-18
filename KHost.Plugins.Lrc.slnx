@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KHost.Plugins.Lrc/KHost.Plugins.Lrc.csproj" />
+  </Folder>
+
+  <Folder Name="/tests/">
+    <Project Path="tests/KHost.Plugins.Lrc.Tests/KHost.Plugins.Lrc.Tests.csproj" />
+  </Folder>
+</Solution>

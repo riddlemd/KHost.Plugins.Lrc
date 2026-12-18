@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/riddlemd/KHost/main/src/KHost.Abstractions/Models/Plugins/manifest.schema.json",
+  "id": "284335a7-5466-4922-835a-7999e586fafb",
+  "name": "LRC Lyrics",
+  "version": "1.0.0",
+  "author": "Michael Riddle",
+  "repository": "https://github.com/riddlemd/KHost.Plugins.Lrc",
+  "license": "MIT",
+  "support": "https://github.com/riddlemd/KHost.Plugins.Lrc/issues",
+  "description": "Shows the words from an .lrc file beside a song (song.mp3 + song.lrc), word by word when the file has Enhanced LRC timing.",
+  "icon": "file-earmark-music",
+  "entryAssembly": "KHost.Plugins.Lrc.dll"
+}

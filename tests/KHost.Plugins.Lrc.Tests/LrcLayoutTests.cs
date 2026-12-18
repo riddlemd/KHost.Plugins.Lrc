@@ -1,3 +1,5 @@
+using KHost.Abstractions.Models;
+
 namespace KHost.Plugins.Lrc.Tests;
 
 public class LrcLayoutTests
@@ -49,16 +51,21 @@ public class LrcLayoutTests
         Assert.Equal(30 - LrcLayout.ShowAheadSeconds, lyrics.Pages[0].ShowFromSeconds, 3);
     }
 
+    // The display centres the words in the box once it knows how wide they draw; a guess here
+    // would be furthest out for CJK, whose characters are near square.
     [Fact]
-    public void Lines_AreCentred_AndKeptInsideThePage()
+    public void EveryLine_GetsTheSameFullWidthBox_InsideTheMargins_AndIsCentred()
     {
-        var lyrics = LrcLayout.Lay(Doc("[00:01.00]Hi\n[00:03.00]" + new string('x', 200)))!;
+        var lyrics = LrcLayout.Lay(Doc("[00:01.00]Hi\n[00:03.00]" + new string('x', 200) + "\n[00:05.00]你問我愛你有多深"))!;
 
-        foreach (var box in lyrics.Pages.Select(p => p.Lines[0].Position!))
-        {
-            Assert.Equal(LrcLayout.Bounds.Width / 2, box.X + box.Width / 2, 3);
-            Assert.True(box.X >= 0 && box.X + box.Width <= LrcLayout.Bounds.Width);
-        }
+        var lines = lyrics.Pages.Select(p => p.Lines[0]).ToList();
+        Assert.All(lines, line => Assert.Equal(LyricAlignment.Center, line.Alignment));
+        Assert.Single(lines.Select(l => (l.Position!.X, l.Position.Width)).Distinct());
+
+        var box = lines[0].Position!;
+        Assert.True(box.X > 0);
+        Assert.Equal(LrcLayout.Bounds.Width - box.X, box.X + box.Width, 3);
+        Assert.True(box.Width >= LrcLayout.Bounds.Width * 0.9);
     }
 
     [Fact]

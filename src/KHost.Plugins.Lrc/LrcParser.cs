@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.Lrc;
 
@@ -20,18 +21,22 @@ internal sealed record LrcLine(IReadOnlyList<LrcWord> Words)
 /// <summary>What an .lrc file says: its sung lines in time order, and the length it states.</summary>
 internal sealed record LrcDocument(IReadOnlyList<LrcLine> Lines, double? LengthSeconds, bool HasWordTiming);
 
-/// <summary>Reads plain LRC (a time per line) and Enhanced LRC (a time per word, <c>&lt;mm:ss.xx&gt;</c>).</summary>
+/// <summary>Reads plain LRC (a time per line) and Enhanced LRC (a time per word, <c>&lt;mm:ss.xx&gt;</c>,
+/// or <c>[mm:ss.xxx]</c> between the words as ESLyric writes it).</summary>
 /// <remarks>
 /// LRC has no formal spec; this follows what the common players accept:
 /// <list type="bullet">
 /// <item>A line may carry several stamps (<c>[00:12.00][01:30.00]chorus</c>): it is sung at each.</item>
+/// <item>A square-bracket stamp after the first word (<c>[00:12.00]A[00:12.40]B</c>) times the word
+/// after it, the same as <c>&lt;00:12.40&gt;</c>; only stamps leading the line start lines.</item>
 /// <item>A stamp with no words ends the line before it (an instrumental break).</item>
 /// <item><c>[offset:+500]</c> is milliseconds, positive bringing the words earlier.</item>
 /// <item><c>[length:3:45]</c> states the song's length.</item>
 /// <item>Walaoke singer marks (<c>M:</c>, <c>F:</c>, <c>D:</c>) at a line's start are dropped, not shown.</item>
 /// </list>
 /// A line timed only as a whole has its words spread across it by length, so the chase sweeps the
-/// line in the time it has instead of lighting it all at once.
+/// line in the time it has instead of lighting it all at once. A CJK line with no spaces is spread
+/// character by character, since its words are not spaced apart.
 /// </remarks>
 internal static partial class LrcParser
 {
@@ -47,7 +52,8 @@ internal static partial class LrcParser
     [GeneratedRegex(@"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")]
     private static partial Regex LineStamp();
 
-    [GeneratedRegex(@"<(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)>")]
+    // Enhanced LRC's <mm:ss.xx>, or ESLyric's [mm:ss.xxx] once past the line's leading stamps.
+    [GeneratedRegex(@"<(?<m>\d{1,3}):(?<s>\d{1,2}(?:[.:]\d{1,3})?)>|\[(?<m>\d{1,3}):(?<s>\d{1,2}(?:[.:]\d{1,3})?)\]")]
     private static partial Regex WordStamp();
 
     [GeneratedRegex(@"^\[([a-zA-Z#]+):(.*)\]\s*$")]
@@ -55,6 +61,11 @@ internal static partial class LrcParser
 
     [GeneratedRegex(@"^\s*[MFD]:\s*")]
     private static partial Regex SingerMark();
+
+    // The scripts written without spaces between words (Chinese, Japanese) and Korean's, which
+    // sometimes is.
+    [GeneratedRegex(@"[\p{IsCJKUnifiedIdeographs}\p{IsCJKUnifiedIdeographsExtensionA}\p{IsCJKCompatibilityIdeographs}\p{IsHiragana}\p{IsKatakana}\p{IsKatakanaPhoneticExtensions}\p{IsHangulSyllables}\p{IsHangulJamo}\p{IsHangulCompatibilityJamo}]")]
+    private static partial Regex CjkLetter();
 
     public static LrcDocument Parse(string text)
     {
@@ -132,6 +143,8 @@ internal static partial class LrcParser
     }
 
     /// <summary>Enhanced LRC: each word starts at its own stamp and runs to the next word's.</summary>
+    /// <remarks>The body has had its leading stamps taken off, so any square-bracket stamp left in
+    /// it sits between words (ESLyric).</remarks>
     private static List<LrcWord> TimedWords(double lineStart, string body, double? nextLine)
     {
         var parts = new List<(double Start, string Text)>();
@@ -145,7 +158,11 @@ internal static partial class LrcParser
         {
             var from = stamps[i].Index + stamps[i].Length;
             var to = i + 1 < stamps.Count ? stamps[i + 1].Index : body.Length;
-            if (!TrySeconds(stamps[i].Groups[1].Value, stamps[i].Groups[2].Value, out var s)) continue;
+            if (!TrySeconds(stamps[i].Groups["m"].Value, stamps[i].Groups["s"].Value, out var s)) continue;
+
+            // A stamp earlier than the one before it says nothing: ESLyric writes [00:00.000] after a
+            // space it stamped on its own, and the word after starts where the space did.
+            if (parts.Count > 0) s = Math.Max(s, parts[^1].Start);
 
             // A trailing stamp with no word after it marks the last word's end.
             parts.Add((s, body[from..to]));
@@ -155,7 +172,14 @@ internal static partial class LrcParser
         for (var i = 0; i < parts.Count; i++)
         {
             var textPart = Clean(parts[i].Text, first: words.Count == 0);
-            if (textPart.Length == 0 || string.IsNullOrWhiteSpace(textPart)) continue;
+            if (textPart.Length == 0) continue;
+
+            // A space stamped on its own (ESLyric) still parts the words either side of it.
+            if (string.IsNullOrWhiteSpace(textPart))
+            {
+                if (words.Count > 0 && !words[^1].Text.EndsWith(' ')) words[^1] = words[^1] with { Text = words[^1].Text + " " };
+                continue;
+            }
 
             var end = NextStart(parts, i) ?? Math.Min(parts[i].Start + LastWordSeconds, nextLine ?? double.MaxValue);
             words.Add(new LrcWord(parts[i].Start, Math.Max(end, parts[i].Start), textPart));
@@ -177,21 +201,76 @@ internal static partial class LrcParser
         end = Math.Min(end, start + LongestLineSeconds);
         if (end <= start) end = start + 0.5;
 
-        var pieces = Regex.Split(text, @"(?<=\S)(?=\s)").Where(p => p.Length > 0).ToList();
-        var weights = pieces.Select(p => Math.Max(1, p.Trim().Length)).ToList();
-        var total = (double)weights.Sum();
+        var line = text.Trim();
+        if (!line.Contains(' ') && CjkLetter().IsMatch(line)) return SpreadCharacters(start, end, line);
 
-        var words = new List<LrcWord>();
+        return [.. LyricSyllables.SpreadByLength(start, end, text).Select(s => new LrcWord(s.StartSeconds, s.EndSeconds, s.Text))];
+    }
+
+    /// <summary>A plain CJK line with no spaces: one piece per character, so the chase moves across
+    /// the line instead of lighting it whole.</summary>
+    /// <remarks>A run of other letters (a Latin word inside the line) stays one piece, taking a
+    /// character's share per letter. Punctuation takes no time of its own: an opening mark goes with
+    /// the character after it, any other with the one before.</remarks>
+    private static List<LrcWord> SpreadCharacters(double start, double end, string line)
+    {
+        var pieces = new List<(string Text, int Weight)>();
+        var opening = "";
+        var inRun = false;
+
+        var elements = StringInfo.GetTextElementEnumerator(line);
+        while (elements.MoveNext())
+        {
+            var element = elements.GetTextElement();
+
+            if (IsMark(CharUnicodeInfo.GetUnicodeCategory(element, 0)) is { } opens)
+            {
+                if (opens || pieces.Count == 0) opening += element;
+                else pieces[^1] = (pieces[^1].Text + element, pieces[^1].Weight);
+                inRun = false;
+            }
+            else if (CjkLetter().IsMatch(element) || !inRun)
+            {
+                pieces.Add((opening + element, 1));
+                opening = "";
+                inRun = !CjkLetter().IsMatch(element);
+            }
+            else
+            {
+                pieces[^1] = (pieces[^1].Text + element, pieces[^1].Weight + 1);
+            }
+        }
+
+        if (opening.Length > 0)
+        {
+            if (pieces.Count == 0) pieces.Add((opening, 1));
+            else pieces[^1] = (pieces[^1].Text + opening, pieces[^1].Weight);
+        }
+
+        var total = (double)pieces.Sum(p => p.Weight);
+        var words = new List<LrcWord>(pieces.Count);
         var at = start;
         for (var i = 0; i < pieces.Count; i++)
         {
-            var span = (end - start) * weights[i] / total;
-            words.Add(new LrcWord(at, at + span, pieces[i]));
-            at += span;
+            var until = i == pieces.Count - 1 ? end : at + (end - start) * pieces[i].Weight / total;
+            words.Add(new LrcWord(at, until, pieces[i].Text));
+            at = until;
         }
 
         return words;
     }
+
+    /// <summary>True for an opening mark, false for any other punctuation or symbol, null for a
+    /// letter, digit or anything else that is sung.</summary>
+    private static bool? IsMark(UnicodeCategory category) => category switch
+    {
+        UnicodeCategory.OpenPunctuation or UnicodeCategory.InitialQuotePunctuation => true,
+        UnicodeCategory.ClosePunctuation or UnicodeCategory.FinalQuotePunctuation or UnicodeCategory.OtherPunctuation
+            or UnicodeCategory.DashPunctuation or UnicodeCategory.ConnectorPunctuation
+            or UnicodeCategory.MathSymbol or UnicodeCategory.CurrencySymbol or UnicodeCategory.ModifierSymbol
+            or UnicodeCategory.OtherSymbol => false,
+        _ => null,
+    };
 
     /// <summary>The words as shown: runs of space kept to one, and singer marks off the line's front.</summary>
     private static string Clean(string text, bool first)

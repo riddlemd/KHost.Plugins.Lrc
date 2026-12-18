@@ -21,6 +21,17 @@ public sealed class LrcLyricsProvider : ITimedLyricsProvider
         MediaFormats.AudioExtensions.Concat(MediaFormats.VideoExtensions),
         StringComparer.OrdinalIgnoreCase);
 
+    /// <param name="plugin">Unused. Taken so an older host, which always hands an extension its
+    /// plugin's context, can build this; a current host hands it only to a constructor that asks.</param>
+    public LrcLyricsProvider(IPluginContext plugin)
+    {
+    }
+
+    /// <summary>For tests: the context is never read.</summary>
+    internal LrcLyricsProvider()
+    {
+    }
+
     /// <inheritdoc />
     public bool CanProvide(string filePath)
     {

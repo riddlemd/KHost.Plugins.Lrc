@@ -1,6 +1,8 @@
 using KHost.Abstractions.Models;
 using KHost.Abstractions.Services;
 using KHost.Common.Lyrics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KHost.Plugins.Lrc;
 
@@ -11,15 +13,26 @@ namespace KHost.Plugins.Lrc;
 /// over it.</remarks>
 public sealed class LrcLyricsProvider : ITimedLyricsProvider
 {
+    private readonly ILogger<LrcLyricsProvider> _logger;
+
     /// <param name="plugin">Unused. Taken so an older host, which always hands an extension its
     /// plugin's context, can build this; a current host hands it only to a constructor that asks.</param>
-    public LrcLyricsProvider(IPluginContext plugin)
+    /// <param name="logger">Where a file that cannot be read is reported.</param>
+    public LrcLyricsProvider(IPluginContext plugin, ILogger<LrcLyricsProvider> logger)
+        : this(logger)
     {
     }
 
-    /// <summary>For tests: the context is never read.</summary>
+    /// <summary>For tests: logs nowhere.</summary>
     internal LrcLyricsProvider()
+        : this(NullLogger<LrcLyricsProvider>.Instance)
     {
+    }
+
+    /// <summary>For tests: the context is never read, so only the logger is given.</summary>
+    internal LrcLyricsProvider(ILogger<LrcLyricsProvider> logger)
+    {
+        _logger = logger;
     }
 
     /// <inheritdoc />
@@ -27,11 +40,25 @@ public sealed class LrcLyricsProvider : ITimedLyricsProvider
     public bool CanProvide(string filePath) => LyricSidecar.Find(filePath, ".lrc") is not null;
 
     /// <inheritdoc />
+    /// <remarks>Never throws for the file: one that cannot be read or makes no sense is a song
+    /// without words, logged and answered with null. Only cancelling is passed on.</remarks>
     public async Task<TimedLyrics?> GetTimedLyricsAsync(string filePath, CancellationToken cancellationToken = default)
     {
-        if (LyricSidecar.Find(filePath, ".lrc") is not { } lrc) return null;
+        try
+        {
+            if (LyricSidecar.Find(filePath, ".lrc") is not { } lrc) return null;
 
-        var bytes = await LyricSidecar.ReadAsync(lrc, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return bytes is null ? null : LrcLayout.Lay(LrcParser.Parse(LyricText.Decode(bytes)));
+            var bytes = await LyricSidecar.ReadAsync(lrc, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return bytes is null ? null : LrcLayout.Lay(LrcParser.Parse(LyricText.Decode(bytes)));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the .lrc beside '{FilePath}'", filePath);
+            return null;
+        }
     }
 }

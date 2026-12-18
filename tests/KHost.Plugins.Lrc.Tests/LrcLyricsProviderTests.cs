@@ -1,5 +1,6 @@
 using System.Text;
 using KHost.Common.Lyrics;
+using Microsoft.Extensions.Logging;
 
 namespace KHost.Plugins.Lrc.Tests;
 
@@ -116,5 +117,32 @@ public sealed class LrcLyricsProviderTests : IDisposable
         Touch("Song.lrc", "[00:01.00]Words\n" + new string('x', (int)LyricSidecar.DefaultLargestBytes));
 
         Assert.Null(await _provider.GetTimedLyricsAsync(song));
+    }
+
+    // A file the host cannot read is a song without words, not an error the host has to handle.
+    [Fact]
+    public async Task AnLrcThatCannotBeRead_GivesNull_AndLogsAWarning()
+    {
+        var logger = new ListLogger<LrcLyricsProvider>();
+        var provider = new LrcLyricsProvider(logger);
+        var song = Touch("Song.mp3");
+        var lrc = Touch("Song.lrc", "[00:01.00]Words");
+
+        using (new FileStream(lrc, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Null(await provider.GetTimedLyricsAsync(song));
+        }
+
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains(song));
+    }
+
+    [Fact]
+    public async Task Cancelling_IsNotSwallowed()
+    {
+        var song = Touch("Song.mp3");
+        Touch("Song.lrc", "[00:01.00]Words");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _provider.GetTimedLyricsAsync(song, new CancellationToken(canceled: true)));
     }
 }
